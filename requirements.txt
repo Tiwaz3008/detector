@@ -1,0 +1,8 @@
+opencv-python
+mtcnn
+tensorflow
+gradio
+numpy
+pandas
+scikit-learn
+matplotlib
