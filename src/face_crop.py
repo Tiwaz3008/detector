@@ -11,18 +11,21 @@ IMG_SIZE = (224, 224)
 CONF_THRESHOLD = 0.9   # минимальная уверенность детектора
 MAX_FACES = 2          # максимум лиц с одного кадра
 JPEG_QUALITY = 95
+MARKER = ".done"       # маркер "видео просмотрено целиком"
 
 detector = MTCNN()
 
 
 def is_video_done(dst_dir, src_frames):
     """
-    Видео считается обработанным, только если в dst_dir уже лежат
-    файлы для ВСЕХ кадров исходной папки. Иначе обрабатываем заново
-    (или дозаписываем недостающие кадры).
+    Видео считается обработанным, если есть маркер .done (просмотрено
+    целиком при прошлом запуске) либо если в dst_dir уже лежат файлы
+    для ВСЕХ кадров исходной папки (fallback для папок без маркера).
     """
     if not os.path.isdir(dst_dir):
         return False
+    if os.path.exists(os.path.join(dst_dir, MARKER)):
+        return True
     existing = {
         f for f in os.listdir(dst_dir)
         if f.lower().endswith((".jpg", ".jpeg", ".png"))
@@ -34,11 +37,19 @@ def is_video_done(dst_dir, src_frames):
     return True
 
 
+def mark_done(dst_dir):
+    """Ставит маркер 'видео просмотрено целиком'."""
+    path = os.path.join(dst_dir, MARKER)
+    if not os.path.exists(path):
+        with open(path, "w"):
+            pass
+
+
 def safe_crop(rgb, box, img_w, img_h):
     x, y, w, h = box
     x0, y0 = max(0, x), max(0, y)
     x1, y1 = min(img_w, x + w), min(img_h, y + h)
-    if x1 <= x0 or y1 <= y0:
+    if x1 <= x0 or y1 <= y0:          # <- исправлено: было y1 <= x0
         return None
     face = rgb[y0:y1, x0:x1]
     if face.size == 0:
@@ -60,12 +71,10 @@ def crop_faces(label):
     total = len(videos)
     print(f"\n=== {label}: {total} видео ===", flush=True)
 
-    # Статистика в одних единицах — по видео
-    done_videos = 0        # обработано (сохранено хотя бы одно лицо)
-    skipped_videos = 0     # уже полностью обработаны ранее
-    empty_videos = 0       # ни одного лица выше порога
+    done_videos = 0
+    skipped_videos = 0
+    empty_videos = 0
 
-    # Детальная статистика по кадрам
     frames_total = 0
     frames_no_face = 0
     frames_low_conf = 0
@@ -90,6 +99,7 @@ def crop_faces(label):
 
         if is_video_done(dst_dir, src_frames):
             skipped_videos += 1
+            mark_done(dst_dir)
             if idx % 25 == 0 or idx == total:
                 print(
                     f"[{label}] {idx}/{total} | "
@@ -102,6 +112,7 @@ def crop_faces(label):
 
         os.makedirs(dst_dir, exist_ok=True)
         saved_in_video = 0
+        error_frames = 0
 
         for frame in src_frames:
             img = cv2.imread(os.path.join(src_dir, frame))
@@ -114,6 +125,7 @@ def crop_faces(label):
                 results = detector.detect_faces(rgb)
             except Exception as e:
                 print(f"[{label}] MTCNN ошибка на {video}/{frame}: {e}", flush=True)
+                error_frames += 1
                 continue
 
             if not results:
@@ -136,7 +148,6 @@ def crop_faces(label):
                 face = cv2.cvtColor(face, cv2.COLOR_RGB2BGR)  # imwrite ждёт BGR
                 out_name = f"{i}_{frame}"
                 out_path = os.path.join(dst_dir, out_name)
-                # если файл уже есть (дозапись) — не перезаписываем без нужды
                 if os.path.exists(out_path):
                     frame_saved = True
                     continue
@@ -151,6 +162,15 @@ def crop_faces(label):
             if frame_saved:
                 frames_saved += 1
                 saved_in_video += 1
+
+        if error_frames == 0:
+            mark_done(dst_dir)
+        else:
+            print(
+                f"[{label}] {video}: {error_frames} ошибок MTCNN, "
+                f"маркер не ставим",
+                flush=True,
+            )
 
         if saved_in_video > 0:
             done_videos += 1
@@ -167,8 +187,9 @@ def crop_faces(label):
             )
 
     print(
-        f"[{label}] ИТОГО: видео {total} (ok={done_videos}, skip={skipped_videos}, "
-        f"empty={empty_videos}); кадров {frames_total}, без лица {frames_no_face}, "
+        f"[{label}] ИТОГО (за этот запуск): видео {total} "
+        f"(ok={done_videos}, skip={skipped_videos}, empty={empty_videos}); "
+        f"кадров {frames_total}, без лица {frames_no_face}, "
         f"низкий conf {frames_low_conf}, кадров с лицом {frames_saved}, "
         f"сохранено лиц {faces_saved}",
         flush=True,
