@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import cv2
 
 cv2.setNumThreads(2)
@@ -8,6 +9,8 @@ IN = "data/raw"
 OUT = "data/frames"
 MAX_FRAMES = 10
 PAUSE_SEC = 0
+VIDEO_EXTS = (".mp4", ".avi", ".mov", ".mkv", ".webm")
+
 
 def extract_video(video_path, out_dir):
     cap = cv2.VideoCapture(video_path)
@@ -30,19 +33,27 @@ def extract_video(video_path, out_dir):
         saved += 1
         idx += step
     cap.release()
-    return True
+    return saved > 0
+
 
 def is_done(out_dir):
-    return os.path.isdir(out_dir) and len([f for f in os.listdir(out_dir) if f.endswith(".jpg")]) > 0
+    return os.path.isdir(out_dir) and len(
+        [f for f in os.listdir(out_dir) if f.endswith(".jpg")]
+    ) > 0
+
 
 def process_label(label):
     src = os.path.join(IN, label)
     dst = os.path.join(OUT, label)
     os.makedirs(dst, exist_ok=True)
-    videos = sorted(os.listdir(src))
+    videos = sorted(
+        f for f in os.listdir(src)
+        if os.path.isfile(os.path.join(src, f))
+        and f.lower().endswith(VIDEO_EXTS)
+    )
     print(f"\n=== {label}: {len(videos)} видео ===")
 
-    done, skipped = 0, 0
+    done, skipped, failed = 0, 0, 0
     for i, video in enumerate(videos, 1):
         video_path = os.path.join(src, video)
         out_dir = os.path.join(dst, os.path.splitext(video)[0])
@@ -52,15 +63,23 @@ def process_label(label):
         os.makedirs(out_dir, exist_ok=True)
         if extract_video(video_path, out_dir):
             done += 1
+        else:
+            failed += 1
         if i % 20 == 0 or i == len(videos):
-            print(f"[{label}] {i}/{len(videos)} | обработано: {done}, пропущено: {skipped}")
+            print(f"[{label}] {i}/{len(videos)} | обработано: {done}, "
+                  f"пропущено: {skipped}, ошибок: {failed}")
         if PAUSE_SEC:
             time.sleep(PAUSE_SEC)
 
+    if failed:
+        print(f"[{label}] [WARN] не обработано {failed} видео — "
+              f"перепроверь их вручную")
+
+
 if __name__ == "__main__":
     if not os.path.isdir(IN):
-        print("Нет папки data/raw")
+        print(f"Нет папки {IN}")
         sys.exit(1)
     for label in ["real", "fake"]:
         process_label(label)
-    print("\nГотово! Кадры в data/frames/")
+    print(f"\nГотово! Кадры в {OUT}/")

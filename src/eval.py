@@ -31,6 +31,11 @@ EXTS = {".jpg", ".jpeg", ".png"}
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD = [0.229, 0.224, 0.225]
 IMG_SIZE = (224, 224)
+EVAL_TF = transforms.Compose([
+    transforms.Resize(IMG_SIZE),
+    transforms.ToTensor(),
+    transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
+])
 
 
 # ----------------------------- данные -----------------------------
@@ -241,11 +246,8 @@ def main():
     print(f"split={args.split}  кадров={len(items)}  "
           f"real={label_counts[0]}  fake={label_counts[1]}")
 
-    eval_tf = transforms.Compose([
-        transforms.Resize(IMG_SIZE),
-        transforms.ToTensor(),
-        transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD),
-    ])
+    eval_tf = EVAL_TF
+
     loader = DataLoader(
         EvalDataset(items, eval_tf),
         batch_size=args.batch_size, shuffle=False,
