@@ -38,6 +38,12 @@ def collect_videos(faces_dir: Path, label: str) -> list[dict]:
     return videos
 
 
+def group_key(v: dict) -> str:
+    """Ключ группировки: id цели до подчёркивания. Связывает fake-версию
+    с real-видео того же человека, чтобы identity не текла между сплитами."""
+    return v["name"].split("_")[0]
+
+
 def split_proportional(items: list, ratios: tuple) -> tuple[list, list, list]:
     """Делит список на три части по ratios. Если len >= 3, все три
     непустые. При len < 3 возвращает как есть (валидация ниже упадёт)."""
@@ -178,7 +184,7 @@ def main():
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
     ap.add_argument("--ratios", type=parse_ratios, default=DEFAULT_RATIOS)
     ap.add_argument("--no-group", action="store_true",
-                    help="не группировать по basename; утечка identity "
+                    help="не группировать по identity; утечка identity "
                          "не проверяется")
     ap.add_argument("--dry-run", action="store_true",
                     help="напечатать результат, но не писать splits.json")
@@ -200,11 +206,10 @@ def main():
     else:
         groups = {}
         for v in all_videos:
-            groups.setdefault(v["name"], []).append(v)
+            groups.setdefault(group_key(v), []).append(v)
         n_mixed = sum(1 for vs in groups.values()
                       if len({v["label"] for v in vs}) == 2)
-        if n_mixed:
-            print(f"[INFO] {n_mixed} смешанных групп (real+fake по basename)")
+        print(f"[INFO] групп: {len(groups)}, смешанных (real+fake): {n_mixed}")
 
     group_assignment = assign_groups(groups, args.ratios, args.seed)
 

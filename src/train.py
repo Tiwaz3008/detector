@@ -240,7 +240,7 @@ def make_optimizer(model, stage, lr):
 
 
 def train_stage(model, train_loader, val_loader, device, stage, epochs, lr,
-                history):
+                history, global_best_auc=-1.0):
     criterion = nn.CrossEntropyLoss()
     optimizer = make_optimizer(model, stage, lr)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs)
@@ -269,6 +269,13 @@ def train_stage(model, train_loader, val_loader, device, stage, epochs, lr,
             best_state = {k: v.detach().cpu().clone()
                           for k, v in model.state_dict().items()}
             bad = 0
+            # сохраняем сразу: лучшая модель этапа обновляет файл, только
+            # если она лучше глобального рекорда всех этапов
+            if best_auc > global_best_auc:
+                global_best_auc = best_auc
+                torch.save(model.state_dict(), MODEL_PATH)
+                print(f"[{stage}] новый глобальный рекорд: {best_auc:.4f}, "
+                      f"сохранено в {MODEL_PATH}", flush=True)
         else:
             bad += 1
             if bad >= EARLY_STOP_PATIENCE:
@@ -278,7 +285,7 @@ def train_stage(model, train_loader, val_loader, device, stage, epochs, lr,
 
     if best_state is not None:
         model.load_state_dict(best_state)
-    return best_auc
+    return best_auc, global_best_auc
 
 
 def evaluate_test(model, test_loader, device, thresholds=THRESHOLDS):
@@ -311,6 +318,7 @@ def evaluate_test(model, test_loader, device, thresholds=THRESHOLDS):
 
 def main():
     set_seed(SEED)
+    torch.backends.cudnn.benchmark = True
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"device: {device}")
 
@@ -325,18 +333,18 @@ def main():
     # Этап 1: заморожен feature extractor, обучается только голова
     for p in model.features.parameters():
         p.requires_grad = False
-    auc1 = train_stage(model, train_loader, val_loader, device,
-                       "stage1", STAGE1_EPOCHS, LR_STAGE1, history)
+    auc1, global_best = train_stage(model, train_loader, val_loader, device,
+                                    "stage1", STAGE1_EPOCHS, LR_STAGE1, history)
 
     # Этап 2: fine-tune всей сети с меньшим LR
     for p in model.features.parameters():
         p.requires_grad = True
-    auc2 = train_stage(model, train_loader, val_loader, device,
-                       "stage2", STAGE2_EPOCHS, LR_STAGE2, history)
+    auc2, global_best = train_stage(model, train_loader, val_loader, device,
+                                    "stage2", STAGE2_EPOCHS, LR_STAGE2, history,
+                                    global_best)
 
-    torch.save(model.state_dict(), MODEL_PATH)
     print(f"best val auc: stage1={auc1:.4f}, stage2={auc2:.4f}")
-    print(f"модель: {MODEL_PATH}")
+    print(f"модель (глобальный рекорд {global_best:.4f}): {MODEL_PATH}")
 
     # Тест на лучшей модели в рабочей точке сканера
     model.load_state_dict(

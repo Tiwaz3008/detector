@@ -127,7 +127,7 @@ def aggregate_by_video(video_paths, labels, probs):
 # ----------------------------- вывод -----------------------------
 
 def cm_line(m):
-    return (f"TN={m['tn']} FP={m['fp']} FN={m['fn']} TP={m['tp']}")
+    return f"TN={m['tn']} FP={m['fp']} FN={m['fn']} TP={m['tp']}"
 
 
 def format_section(title, y_true, y_score, thresholds):
@@ -146,7 +146,8 @@ def format_section(title, y_true, y_score, thresholds):
     return "\n".join(lines)
 
 
-def format_report(args, y_true, y_prob, videos, thresholds, best_th, top_errors):
+def format_report(args, y_true, y_prob, videos, thresholds,
+                  best_th, best_f1, top_errors):
     v_labels = np.array([v["label"] for v in videos])
     v_scores = np.array([v["mean_prob"] for v in videos])
     v_votes = np.array([v["majority_vote"] for v in videos])
@@ -162,22 +163,20 @@ def format_report(args, y_true, y_prob, videos, thresholds, best_th, top_errors)
         "",
         format_section("Видео-уровень (mean prob по видео)", v_labels, v_scores, thresholds),
         "",
-        "=== Видео-уровень (majority vote) ===",
+        "=== Видео-уровень (majority vote, кадр fake если p>=0.5) ===",
     ]
-    for th in thresholds:
-        m = metrics_at(v_labels, v_votes, th)  # vote не зависит от th, но пусть
-        lines.append(
-            f"acc={m['accuracy']:.4f}  bal_acc={m['balanced_accuracy']:.4f}  "
-            f"prec={m['precision']:.4f}  rec={m['recall']:.4f}  "
-            f"f1={m['f1']:.4f}  mcc={m['mcc']:.4f}"
-        )
-        lines.append(f"  CM: {cm_line(m['confusion_matrix'])}")
-        break  # у vote нет порога — печатаем один раз
+    m = metrics_at(v_labels, v_votes, 0.5)  # у vote нет порога — считаем на 0.5
+    lines.append(
+        f"acc={m['accuracy']:.4f}  bal_acc={m['balanced_accuracy']:.4f}  "
+        f"prec={m['precision']:.4f}  rec={m['recall']:.4f}  "
+        f"f1={m['f1']:.4f}  mcc={m['mcc']:.4f}"
+    )
+    lines.append(f"  CM: {cm_line(m['confusion_matrix'])}")
 
     lines += [
         "",
         f"=== Best-F1 порог (выбран на этом же наборе: {best_th:.4f}, "
-        f"F1={best_f1_threshold(y_true, y_prob)[1]:.4f}) ===",
+        f"F1={best_f1:.4f}) ===",
         "Оптимистичная оценка. Для честного выбора порога запусти на --split val.",
     ]
     m = metrics_at(y_true, y_prob, best_th)
@@ -236,11 +235,11 @@ def main():
     if not items:
         sys.exit(f"[ERROR] в '{args.split}' нет изображений")
 
-    label_counts = {int(l): 0 for l in {l for _, l, _ in items}}
+    label_counts = {0: 0, 1: 0}
     for _, l, _ in items:
         label_counts[l] += 1
     print(f"split={args.split}  кадров={len(items)}  "
-          f"real={label_counts.get(0, 0)}  fake={label_counts.get(1, 0)}")
+          f"real={label_counts[0]}  fake={label_counts[1]}")
 
     eval_tf = transforms.Compose([
         transforms.Resize(IMG_SIZE),
@@ -281,10 +280,10 @@ def main():
     top_errors = v_errors[: args.top_errors]
 
     thresholds = tuple(float(t) for t in args.thresholds.split(","))
-    best_th, _ = best_f1_threshold(y_true, y_prob)
+    best_th, best_f1 = best_f1_threshold(y_true, y_prob)
 
     report = format_report(args, y_true, y_prob, videos, thresholds,
-                           best_th, top_errors)
+                           best_th, best_f1, top_errors)
     print("\n" + report)
 
     out_json = args.out_json or Path(f"models/eval_{args.split}.json")
